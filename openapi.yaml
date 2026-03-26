@@ -1,0 +1,3883 @@
+openapi: 3.1.0
+info:
+  title: CashbackCards API
+  version: 1.0.0
+  summary: API для карточной игры CashbackCards, встроенной в банковское приложение
+  description: |
+    Полный API-контракт CashbackCards (Triple Triad механика, 3x3 поле).
+
+    **Базовые правила игры:**
+    - Поле 3x3, у каждого игрока 5 карт.
+    - У каждой карты 4 значения: TOP / RIGHT / BOTTOM / LEFT (1–10).
+    - Если сторона новой карты БОЛЬШЕ соприкасающейся стороны соседней карты соперника — карта соперника захватывается.
+    - После заполнения поля побеждает тот, у кого больше карт своего цвета.
+
+    **Зоны API:**
+    - `/v1/auth` — регистрация гостя, валидация JWT
+    - `/v1/users` — профиль, рейтинг, статистика, активная дека
+    - `/v1/cards` — каталог карт, коллекция, разборка (disenchant)
+    - `/v1/decks` — CRUD колод
+    - `/v1/boosters` — открытие бустеров
+    - `/v1/store` — магазин (покупка за осколки, экипировка)
+    - `/v1/tasks` — задания (дневные/недельные/сезонные)
+    - `/v1/leaderboard` — таблица лидеров (глобальная + сезонная по XP)
+    - `/v1/season` — текущий сезон, история сезонов
+    - `/v1/admin` — админка (CRUD карт, магазин, шансы бустеров, награды сезона, создание/завершение сезонов)
+    - `/v1/audit` — лента аудит-событий (своя для пользователя; полная с фильтрами — в админке)
+    - `/v1/prizes` — призы от банка (полученные за квесты и сезон)
+    - `/v1/matchmaking` — поиск соперника (teammate)
+    - `/v1/matches` — матчи и ходы (teammate)
+    - `/v1/internal` — межсервисные вызовы (матч → профиль)
+
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://example.com/api/v1
+    description: Production
+
+tags:
+  - name: Auth
+  - name: Users
+  - name: Cards
+  - name: Decks
+  - name: Friends
+  - name: Boosters
+  - name: Store
+  - name: Tasks
+  - name: Leaderboard
+  - name: Season
+  - name: Matches
+  - name: Gameplay
+  - name: WebSocket
+  - name: Admin
+  - name: Audit
+  - name: Prizes
+  - name: Internal
+
+security:
+  - BearerAuth: []
+
+paths:
+  # ── AUTH ──────────────────────────────────────────────────────────────
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Создать гостевого пользователя
+      description: |
+        Создаёт анонимного пользователя (guest), выдаёт JWT.
+        Одновременно создаёт Player, выдаёт 10 стартовых карт (8 уникальных + 2 дубля),
+        активную деку из 5 карт, 80 осколков и назначает начальные задания.
+      security: []
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+              example:
+                access_token: "eyJhbGciOi..."
+                token_type: "Bearer"
+                expires_in: 86400
+                user:
+                  id: "usr_9f2a4e7b"
+                  username: "guest_9f2a4e7b"
+                  email: "guest_9f2a4e7b@cashback.local"
+                  display_name: "guest_9f2a4e7b"
+                  avatar_url: null
+                  bio: null
+                  created_at: "2026-03-13T10:00:00Z"
+                  updated_at: "2026-03-13T10:00:00Z"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Проверить JWT токен
+      description: Декодирует переданный JWT и возвращает данные пользователя.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JwtLoginRequest'
+      responses:
+        '200':
+          description: JWT валиден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JwtLoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── USERS ─────────────────────────────────────────────────────────────
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Профиль текущего пользователя
+      description: Возвращает профиль, рейтинг (трофеи + лига), статистику и баланс.
+      responses:
+        '200':
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/me/statistics:
+    get:
+      tags: [Users]
+      summary: Расширенная статистика текущего пользователя
+      description: |
+        Полная статистика с лучшей серией, любимой картой (чаще всего в колоде в матчах),
+        трофеями, лигой, рангом, коллекцией и бустерами. Требует авторизации.
+      security: [{}]
+      responses:
+        '200':
+          description: Расширенная статистика
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStatisticsOut'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/me/engagement:
+    get:
+      tags: [Users]
+      summary: Сегмент вовлечённости текущего пользователя
+      description: Возвращает engagement_score, сегмент и время обновления. Требует авторизации.
+      security: [{}]
+      responses:
+        '200':
+          description: Данные вовлечённости
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/{user_id}/rating:
+    get:
+      tags: [Users]
+      summary: Рейтинг игрока
+      description: Возвращает трофеи, лигу и позицию в лидерборде.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: Рейтинг игрока
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerRatingOut'
+              example:
+                user_id: "usr_9f2a4e7b"
+                trophies: 420
+                league: "Бронза"
+                rank: 42
+                games_played: 18
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{user_id}/stats:
+    get:
+      tags: [Users]
+      summary: Статистика игрока
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: Статистика
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerStatsOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{user_id}/deck:
+    get:
+      tags: [Users]
+      summary: Активная дека игрока
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: Активная дека
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Users]
+      summary: Установить активную деку
+      description: |
+        Помечает указанную деку как активную (is_active=true).
+        Требует совпадения user_id в токене.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetActiveDeckRequest'
+      responses:
+        '200':
+          description: Активная дека обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckOut'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── CARDS ─────────────────────────────────────────────────────────────
+  /cards:
+    get:
+      tags: [Cards]
+      summary: Каталог всех карт
+      description: |
+        35 карт: 12 Common, 10 Rare, 8 Epic, 5 Legendary.
+        Все Common карты доступны с 0 трофеев. Фильтрация по редкости, поиск по имени.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: rarity
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CardRarity'
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        '200':
+          description: Список карт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardListResponse'
+
+  /cards/{card_id}:
+    get:
+      tags: [Cards]
+      summary: Данные карты
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CardIdPath'
+      responses:
+        '200':
+          description: Карта
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /cards/instances/{player_card_id}/disenchant:
+    post:
+      tags: [Cards]
+      summary: Разобрать карту на осколки
+      description: |
+        Удаляет один инстанс карты из коллекции и начисляет осколки.
+
+        Выход осколков по редкости:
+        - common: 5 осколков
+        - rare: 15 осколков
+        - epic: 40 осколков
+        - legendary: 100 осколков
+      parameters:
+        - name: player_card_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            description: ID инстанса PlayerCard
+      responses:
+        '200':
+          description: Карта разобрана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisenchantResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{user_id}/cards:
+    get:
+      tags: [Cards]
+      summary: Коллекция карт игрока
+      description: |
+        Возвращает все инстансы карт в коллекции игрока.
+        Дубли разрешены — каждый инстанс имеет уникальный `instance_id`.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Инвентарь карт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserCardInventoryResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── DECKS ─────────────────────────────────────────────────────────────
+  /decks:
+    get:
+      tags: [Decks]
+      summary: Список колод текущего пользователя
+      responses:
+        '200':
+          description: Список колод
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckListResponse'
+    post:
+      tags: [Decks]
+      summary: Создать колоду
+      description: |
+        Создаёт новую колоду.
+        Валидация: ровно 5 уникальных карт, все должны быть в коллекции игрока.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeckRequest'
+      responses:
+        '201':
+          description: Колода создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckOut'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /decks/{deck_id}:
+    get:
+      tags: [Decks]
+      summary: Получить колоду
+      parameters:
+        - $ref: '#/components/parameters/DeckIdPath'
+      responses:
+        '200':
+          description: Колода
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Decks]
+      summary: Обновить колоду
+      description: Частичное обновление имени и/или состава карт.
+      parameters:
+        - $ref: '#/components/parameters/DeckIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDeckRequest'
+      responses:
+        '200':
+          description: Колода обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckOut'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Decks]
+      summary: Удалить колоду
+      parameters:
+        - $ref: '#/components/parameters/DeckIdPath'
+      responses:
+        '204':
+          description: Колода удалена
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── FRIENDS ───────────────────────────────────────────────────────────
+  /friends:
+    get:
+      tags: [Friends]
+      summary: Список друзей
+      description: Возвращает список друзей текущего пользователя с их профилями.
+      responses:
+        '200':
+          description: Список друзей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Friends]
+      summary: Добавить друга
+      description: |
+        Добавляет пользователя в список друзей по `user_id`.
+        Дружба взаимная — оба пользователя сразу видят друг друга в списке.
+        Возвращает обновлённый список друзей текущего пользователя.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddFriendRequest'
+            example:
+              user_id: "usr_9f2a4e7b"
+      responses:
+        '201':
+          description: Друг добавлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendListResponse'
+        '400':
+          description: Нельзя добавить самого себя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Уже в списке друзей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /friends/{friend_user_id}:
+    delete:
+      tags: [Friends]
+      summary: Удалить друга
+      description: |
+        Удаляет пользователя из списка друзей. Взаимное — оба перестают
+        видеть друг друга в списках.
+      parameters:
+        - name: friend_user_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^usr_[a-zA-Z0-9]+$'
+      responses:
+        '204':
+          description: Друг удалён
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /friends/invites:
+    post:
+      tags: [Friends]
+      summary: Создать инвайт на дружеский матч
+      description: |
+        Создаёт приглашение другу на приватный матч (`mode=private`).
+        Режим правил (`ruleset`) не передаётся в invite API.
+        Он определяется случайно в момент старта матча при принятии инвайта
+        и доступен в объекте матча (`/matches/{match_id}`).
+        После создания отправляет WS события:
+        - `friendly.invite.sent` инициатору
+        - `friendly.invite.received` получателю
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFriendlyBattleInviteRequest'
+      responses:
+        '201':
+          description: Инвайт создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteOut'
+        '400':
+          description: Нельзя пригласить самого себя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Приглашать можно только друзей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Между пользователями уже есть pending-инвайт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /friends/invites/incoming:
+    get:
+      tags: [Friends]
+      summary: Входящие инвайты на дружеский матч
+      responses:
+        '200':
+          description: Список входящих pending-инвайтов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteListResponse'
+
+  /friends/invites/outgoing:
+    get:
+      tags: [Friends]
+      summary: Исходящие инвайты на дружеский матч
+      responses:
+        '200':
+          description: Список исходящих pending-инвайтов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteListResponse'
+
+  /friends/invites/{invite_id}/accept:
+    post:
+      tags: [Friends]
+      summary: Принять инвайт на дружеский матч
+      description: |
+        Принимает инвайт и создаёт приватный матч через backend-логику `create_private_match`.
+        Правила матча (`ruleset`) выбираются случайно в момент старта матча.
+        В ответе invite возвращается `match_id`; фактический ruleset читается через `/matches/{match_id}`.
+        При успехе отправляет WS событие `friendly.invite.accepted` обоим игрокам.
+      parameters:
+        - name: invite_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^inv_[a-zA-Z0-9]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptFriendlyBattleInviteRequest'
+      responses:
+        '200':
+          description: Инвайт принят, матч создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Инвайт не pending/просрочен или пользователь уже в активном матче
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /friends/invites/{invite_id}/reject:
+    post:
+      tags: [Friends]
+      summary: Отклонить инвайт на дружеский матч
+      description: Отправляет инициатору WS событие `friendly.invite.rejected`.
+      parameters:
+        - name: invite_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^inv_[a-zA-Z0-9]+$'
+      responses:
+        '200':
+          description: Инвайт отклонён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Инвайт не pending или просрочен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /friends/invites/{invite_id}:
+    delete:
+      tags: [Friends]
+      summary: Отменить исходящий инвайт на дружеский матч
+      description: Отправляет получателю WS событие `friendly.invite.canceled`.
+      parameters:
+        - name: invite_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^inv_[a-zA-Z0-9]+$'
+      responses:
+        '200':
+          description: Инвайт отменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendlyBattleInviteOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Инвайт не pending или просрочен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── BOOSTERS ──────────────────────────────────────────────────────────
+  /boosters/open:
+    post:
+      tags: [Boosters]
+      summary: Открыть бустер
+      description: |
+        Тратит осколки и выдаёт одну карту.
+
+        **Три вида бустеров (item_id из магазина):**
+        - `itm_booster_basic` — 30 осколков: 85% common, 15% rare
+        - `itm_booster_standard` — 80 осколков: 55% common, 35% rare, 10% epic
+        - `itm_booster_premium` — 200 осколков: 20% common, 50% rare, 25% epic, 5% legendary
+
+        **Пул карт:**
+        Все карты нужной редкости с `unlock_trophies <= player.trophies`.
+        Если пул редкости пуст (нет карт с нужными трофеями) — вес переходит к следующей
+        доступной редкости (fallback вниз). Гарантированно выдаётся хотя бы common карта.
+
+        **Дубли разрешены** — бустер может выдать карту, которая уже есть в коллекции.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoosterOpenRequest'
+            example:
+              store_item_id: "itm_booster_standard"
+      responses:
+        '200':
+          description: Бустер открыт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoosterOpenResponse'
+              example:
+                card:
+                  id: "crd_broker"
+                  name: "Брокер"
+                  rarity: "rare"
+                  top: 8
+                  right: 7
+                  bottom: 3
+                  left: 4
+                  unlock_trophies: 100
+                instance_id: 42
+                shards_remaining: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Недостаточно осколков
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── STORE ─────────────────────────────────────────────────────────────
+  /store/wallet:
+    get:
+      tags: [Store]
+      summary: Баланс осколков
+      responses:
+        '200':
+          description: Баланс
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletBalance'
+              example:
+                user_id: "usr_9f2a4e7b"
+                shards: 80
+
+  /store/items:
+    get:
+      tags: [Store]
+      summary: Витрина магазина
+      description: |
+        Типы товаров: `arena_skin`, `card_skin`, `capture_effect`, `profile_icon`, `title`, `booster`.
+        Все цены в осколках (`price_shards`).
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/StoreItemType'
+        - name: available_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Список товаров
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreItemListResponse'
+
+  /store/items/{store_item_id}:
+    get:
+      tags: [Store]
+      summary: Данные товара
+      parameters:
+        - $ref: '#/components/parameters/StoreItemIdPath'
+      responses:
+        '200':
+          description: Товар
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreItemOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /store/purchase:
+    post:
+      tags: [Store]
+      summary: Купить товар
+      description: |
+        Покупает товар за осколки. Добавляет в инвентарь игрока.
+        Единственная валюта — осколки (`shards`). Валидация: товар доступен,
+        достаточно осколков, не превышен лимит.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequest'
+      responses:
+        '201':
+          description: Покупка выполнена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseResponse'
+        '409':
+          description: Недостаточно осколков или товар недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /store/purchases:
+    get:
+      tags: [Store]
+      summary: История покупок
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: История
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseHistoryResponse'
+
+  /store/equip:
+    post:
+      tags: [Store]
+      summary: Экипировать предмет
+      description: |
+        Надевает предмет из инвентаря в указанный слот.
+        Предмет должен быть в инвентаре (куплен или получен).
+
+        Слоты: `arena_skin`, `card_skin`, `capture_effect`, `avatar`, `title`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipRequest'
+      responses:
+        '200':
+          description: Предмет экипирован
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slot:
+                    type: string
+                  item_id:
+                    type: string
+                  equipped:
+                    type: boolean
+        '409':
+          description: Предмет не в инвентаре
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── TASKS ─────────────────────────────────────────────────────────────
+  /tasks:
+    get:
+      tags: [Tasks]
+      summary: Задания игрока
+      description: |
+        Возвращает активные, выполненные и уже забранные задания.
+        Одновременно активны: 3 дневных + 3 недельных + 5 сезонных + 3 банковских.
+        При запросе автоматически происходит lazy-ротация: просроченные daily/weekly/seasonal
+        задания удаляются и назначаются новые.
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TaskType'
+      responses:
+        '200':
+          description: Список заданий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskListResponse'
+
+  /tasks/{task_id}/complete:
+    post:
+      tags: [Tasks]
+      summary: Выполнить банковское задание (mock)
+      description: |
+        Помечает банковское задание (`type=bank`) как выполненное.
+        Предназначен для MVP: фронт показывает кнопку "Выполнить", пользователь
+        подтверждает что совершил банковское действие, фронт вызывает этот эндпоинт.
+        Работает только для заданий типа `bank`. Возвращает обновлённый TaskOut.
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Задание помечено как выполненное
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskOut'
+        '400':
+          description: Задание не является банковским
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Задание уже выполнено или забрано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /tasks/{task_id}/claim:
+    post:
+      tags: [Tasks]
+      summary: Забрать награду за задание
+      description: |
+        Начисляет осколки и выдаёт карты/бустеры за выполненное задание.
+        Атомарно обновляет баланс осколков и помечает задание как claimed.
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Награда выдана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimResponse'
+        '409':
+          description: Задание не выполнено или уже забрано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── LEADERBOARD ───────────────────────────────────────────────────────
+  /leaderboard:
+    get:
+      tags: [Leaderboard]
+      summary: Таблица лидеров
+      description: Сортировка по трофеям (убывание). До 500 записей.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      security: []
+      responses:
+        '200':
+          description: Лидерборд
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaderboardResponse'
+
+  /leaderboard/season:
+    get:
+      tags: [Leaderboard]
+      summary: Сезонный лидерборд
+      description: |
+        Сортировка по season_xp (убывание). XP обнуляется при завершении сезона.
+        В каждой записи возвращаются trophies (глобальные), season_xp и остальные поля.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      security: []
+      responses:
+        '200':
+          description: Сезонный лидерборд
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaderboardResponse'
+
+  # ── SEASON (public) ──────────────────────────────────────────────────
+  /season/current:
+    get:
+      tags: [Season]
+      summary: Текущий сезон
+      description: Возвращает активный сезон (name, starts_at, ends_at) или null если сезона нет.
+      security: []
+      responses:
+        '200':
+          description: Активный сезон или null
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SeasonPublicOut'
+                  - type: 'null'
+
+  /season/history:
+    get:
+      tags: [Season]
+      summary: История сезонов
+      description: Список завершённых сезонов с метриками (total_matches_played, active_players, top_player_xp, rewards_distributed).
+      security: []
+      responses:
+        '200':
+          description: Список завершённых сезонов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SeasonHistoryOut'
+
+  /users/me/tutorial-complete:
+    post:
+      tags: [Users]
+      summary: Отметить прохождение туториала
+      description: |
+        Устанавливает флаг `tutorial_completed = true` для текущего игрока.
+        Идемпотентный — повторный вызов не вызывает ошибки.
+      responses:
+        '200':
+          description: Туториал отмечен как пройденный
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tutorial_completed:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/me/season-reward:
+    post:
+      tags: [Users]
+      summary: Забрать награду за сезон
+      description: |
+        Забрать награду можно только в межсезонье (после окончания сезона и до старта следующего).
+        Если уже запущен новый сезон — 409. Награда берётся из season_reward_data (шарды + карта при наличии).
+        Тиры: top1, top3, top5, top10, top25, top50, top100, top250, top500, rest.
+      responses:
+        '200':
+          description: Награда выдана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeasonRewardResponse'
+        '409':
+          description: Нет награды, уже забрана или сезон уже начался
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── AUDIT ─────────────────────────────────────────────────────────────
+  /audit:
+    get:
+      tags: [Audit]
+      summary: Лента аудит-событий текущего пользователя
+      description: |
+        Возвращает ленту аудит-событий **только для текущего пользователя** (user_id из JWT).
+        События: матчи, покупки, бустеры, квесты, друзья, колоды, сезонные награды и т.д.
+        Доступны фильтры по типу события, типу сущности и периоду; пагинация.
+      parameters:
+        - name: event_type
+          in: query
+          required: false
+          description: Тип события (например match_finished, booster_opened, quest_claimed)
+          schema:
+            type: string
+        - name: entity_type
+          in: query
+          required: false
+          description: Тип сущности (match, quest, purchase, deck, friend, season и т.д.)
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          description: Начало периода (ISO 8601)
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Конец периода (ISO 8601)
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Лента аудит-событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── PRIZES ──────────────────────────────────────────────────────────
+  /prizes:
+    get:
+      tags: [Prizes]
+      summary: Мои призы от банка
+      description: |
+        Список банковских призов, полученных за квесты и сезонные награды.
+        Каждый приз содержит оффер (title, offer_type, payload с deep_link или promo_code).
+      responses:
+        '200':
+          description: Список призов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrizeListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── ADMIN ───────────────────────────────────────────────────────────
+  /admin/rewards:
+    get:
+      tags: [Admin]
+      summary: Список наград сезона
+      description: Шаблоны наград для привязки к тирам при создании сезона.
+      security: []
+      responses:
+        '200':
+          description: Список наград
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminRewardOut'
+    post:
+      tags: [Admin]
+      summary: Создать награду
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRewardCreate'
+      responses:
+        '201':
+          description: Награда создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRewardOut'
+
+  /admin/rewards/{reward_id}:
+    patch:
+      tags: [Admin]
+      summary: Изменить награду
+      security: []
+      parameters:
+        - name: reward_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRewardUpdate'
+      responses:
+        '200':
+          description: Награда обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRewardOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Admin]
+      summary: Удалить награду
+      security: []
+      parameters:
+        - name: reward_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Награда удалена
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/season:
+    post:
+      tags: [Admin]
+      summary: Создать сезон
+      description: |
+        Создаёт активный сезон. Одновременно может быть только один активный.
+        Опционально tier_reward_ids — привязка тиров к наградам из БД (id из /admin/rewards).
+        Ключи: top1, top3, top5, top10, top25, top50, top100, top250, top500, rest.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSeasonCreate'
+      responses:
+        '201':
+          description: Сезон создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSeasonOut'
+        '409':
+          description: Уже есть активный сезон
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/season/{season_id}/end:
+    post:
+      tags: [Admin]
+      summary: Завершить сезон
+      description: |
+        Подсчёт метрик, раздача наград по тирам (из tier_reward_ids сезона или констант),
+        обнуление season_xp и season_matches_played, удаление сезонных квестов.
+        Сезон также может завершиться автоматически по ends_at (фоновая задача).
+      security: []
+      parameters:
+        - name: season_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Сезон завершён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  season_id:
+                    type: integer
+                  status:
+                    type: string
+                    example: ended
+                  total_matches_played:
+                    type: integer
+                  total_players:
+                    type: integer
+                  new_players:
+                    type: integer
+                  active_players:
+                    type: integer
+                  inactive_players:
+                    type: integer
+                  total_xp_earned:
+                    type: integer
+                  top_player_xp:
+                    type: integer
+                  average_xp:
+                    type: integer
+                  rewards_distributed:
+                    type: integer
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Сезон не активен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/season/history:
+    get:
+      tags: [Admin]
+      summary: История сезонов (админ)
+      description: Все сезоны со статусом ended и полными метриками, включая tier_reward_ids.
+      security: []
+      responses:
+        '200':
+          description: Список сезонов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminSeasonOut'
+
+  /admin/audit:
+    get:
+      tags: [Admin, Audit]
+      summary: Полная лента аудит-событий (админ)
+      description: |
+        Возвращает ленту аудит-событий **по всем пользователям** с фильтрами.
+        Фильтры: user_id, player_id, event_type, entity_type, entity_id, период (from/to), пагинация.
+      security: []
+      parameters:
+        - name: user_id
+          in: query
+          required: false
+          description: Фильтр по пользователю (usr_xxx)
+          schema:
+            type: string
+        - name: player_id
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: event_type
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: entity_type
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: entity_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Лента аудит-событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditListResponse'
+
+  /admin/bank-offers:
+    get:
+      tags: [Admin, Prizes]
+      summary: Каталог банковских офферов
+      security: []
+      responses:
+        '200':
+          description: Список офферов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BankOfferOut'
+    post:
+      tags: [Admin, Prizes]
+      summary: Создать банковский оффер
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankOfferCreate'
+      responses:
+        '201':
+          description: Оффер создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankOfferOut'
+
+  /admin/bank-offers/{offer_id}:
+    patch:
+      tags: [Admin, Prizes]
+      summary: Изменить банковский оффер
+      security: []
+      parameters:
+        - name: offer_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankOfferUpdate'
+      responses:
+        '200':
+          description: Оффер обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankOfferOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Admin, Prizes]
+      summary: Удалить банковский оффер
+      security: []
+      parameters:
+        - name: offer_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Оффер удалён
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/cards:
+    get:
+      tags: [Admin]
+      summary: Все карты (полный каталог)
+      security: []
+      responses:
+        '200':
+          description: Список карт
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminCardOut'
+    post:
+      tags: [Admin]
+      summary: Создать карту
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCardCreate'
+      responses:
+        '201':
+          description: Карта создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCardOut'
+        '409':
+          description: Карта с таким id уже существует
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/cards/{card_id}:
+    patch:
+      tags: [Admin]
+      summary: Изменить карту
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CardIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCardUpdate'
+      responses:
+        '200':
+          description: Карта обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCardOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Admin]
+      summary: Удалить карту
+      description: Каскадно удалит PlayerCard и DeckCard.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CardIdPath'
+      responses:
+        '204':
+          description: Карта удалена
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/store/items:
+    get:
+      tags: [Admin]
+      summary: Все товары магазина
+      security: []
+      responses:
+        '200':
+          description: Список товаров
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminStoreItemOut'
+    post:
+      tags: [Admin]
+      summary: Создать товар
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminStoreItemCreate'
+      responses:
+        '201':
+          description: Товар создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStoreItemOut'
+        '409':
+          description: Товар с таким id уже существует
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/store/items/{item_id}:
+    patch:
+      tags: [Admin]
+      summary: Изменить товар
+      security: []
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminStoreItemUpdate'
+      responses:
+        '200':
+          description: Товар обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStoreItemOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Admin]
+      summary: Удалить товар
+      security: []
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Товар удалён
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/boosters:
+    get:
+      tags: [Admin]
+      summary: Все бустеры и их шансы выпадения
+      security: []
+      responses:
+        '200':
+          description: Список бустеров с rarity_pool
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BoosterWeightsOut'
+
+  /admin/boosters/{booster_id}:
+    get:
+      tags: [Admin]
+      summary: Шансы конкретного бустера
+      security: []
+      parameters:
+        - name: booster_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Бустер с rarity_pool
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoosterWeightsOut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Admin]
+      summary: Обновить шансы выпадения карт в бустере
+      description: |
+        Обновляет rarity_pool бустера. Сумма весов должна быть ~1.0.
+        Пример: `{"rarity_pool": {"common": 0.5, "rare": 0.35, "epic": 0.15}}`
+      security: []
+      parameters:
+        - name: booster_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoosterWeightsUpdate'
+      responses:
+        '200':
+          description: Шансы обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoosterWeightsOut'
+        '400':
+          description: Сумма весов != 1.0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── MATCHMAKING (teammate) ────────────────────────────────────────────
+  /matchmaking/search:
+    post:
+      tags: [Matches]
+      summary: Запустить поиск соперника
+      description: |
+        Запускает поиск соперника по алгоритму матчмейкинга.
+        Если активный поиск уже есть, возвращается текущий ticket.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchmakingSearchRequest'
+      responses:
+        '202':
+          description: Поиск запущен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchmakingSearchAcceptedResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Уже в матче или поиске
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [Matches]
+      summary: Статус поиска соперника
+      responses:
+        '200':
+          description: Статус поиска
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchmakingSearchStatusResponse'
+    delete:
+      tags: [Matches]
+      summary: Отменить поиск
+      responses:
+        '204':
+          description: Поиск отменён
+        '409':
+          description: Активный поиск не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── MATCHES (teammate) ────────────────────────────────────────────────
+  /matches/active:
+    get:
+      tags: [Matches]
+      summary: Активный незавершённый матч пользователя
+      description: |
+        Возвращает `{}` если активного матча нет.
+        Если матч есть — возвращает `match_id` и `status`.
+      responses:
+        '200':
+          description: Данные активного матча или пустой объект
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveMatchLookupResponse'
+  /matches/history:
+    get:
+      tags: [Matches]
+      summary: История боёв текущего пользователя
+      description: |
+        Пагинированный список завершённых матчей пользователя.
+        Включает ranked/casual (с наградами) и private (дружеские, без наград).
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          description: Количество записей на странице
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Смещение для пагинации
+      responses:
+        '200':
+          description: Список матчей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchHistoryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /matches/{match_id}:
+    get:
+      tags: [Matches]
+      summary: Состояние матча
+      parameters:
+        - $ref: '#/components/parameters/MatchIdPath'
+      responses:
+        '200':
+          description: Состояние матча
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchStateResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Matches]
+      summary: Отменить / сдаться
+      parameters:
+        - $ref: '#/components/parameters/MatchIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelMatchRequest'
+      responses:
+        '200':
+          description: Матч завершён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Match'
+
+  /matches/{match_id}/moves:
+    post:
+      tags: [Gameplay]
+      summary: Сделать ход
+      description: |
+        Применяет ход к игровому состоянию:
+        1. Валидирует ход
+        2. Размещает карту на поле
+        3. Вычисляет захваты
+        4. Обновляет очередь хода
+        5. Проверяет завершение игры
+      parameters:
+        - $ref: '#/components/parameters/MatchIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Move'
+      responses:
+        '201':
+          description: Ход принят
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveResultResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Конфликт состояния (не ваш ход, клетка занята)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /matches/{match_id}/score:
+    get:
+      tags: [Gameplay]
+      summary: Текущий счёт матча
+      parameters:
+        - $ref: '#/components/parameters/MatchIdPath'
+      responses:
+        '200':
+          description: Счёт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoreResponse'
+
+  /matches/{match_id}/finish:
+    post:
+      tags: [Gameplay]
+      summary: Завершить матч принудительно
+      parameters:
+        - $ref: '#/components/parameters/MatchIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishMatchRequest'
+      responses:
+        '200':
+          description: Матч завершён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Match'
+
+  # ── WEBSOCKET ─────────────────────────────────────────────────────────
+  /ws:
+    get:
+      tags: [WebSocket]
+      summary: WebSocket endpoint (upgrade)
+      description: |
+        Апгрейд до WebSocket для real-time событий матча и матчмейкинга.
+
+        Query params: `token` (JWT), `match_id` (опционально), `role` = player|spectator
+
+        События:
+        - `matchmaking.searching` — поиск запущен
+        - `matchmaking.matched` — найден соперник
+        - `friendly.invite.received` — получен инвайт от друга
+        - `friendly.invite.sent` — инвайт отправлен
+        - `friendly.invite.accepted` — инвайт принят, матч создан
+        - `friendly.invite.rejected` — инвайт отклонён
+        - `friendly.invite.canceled` — инвайт отменён инициатором
+        - `game.started` — игра стартовала
+        - `move.made` — ход сделан
+        - `card.captured` — захват карты
+        - `game.finished` — матч завершён (payload содержит `result_by_user`: словарь `{user_id → MatchPlayerResult}` с итогами для каждого игрока)
+        - `error.*` — ошибки канала
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: match_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [player, spectator]
+      responses:
+        '101':
+          description: Switching Protocols
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── INTERNAL ──────────────────────────────────────────────────────────
+  /internal/match-result:
+    post:
+      tags: [Internal]
+      summary: Применить результат матча к профилю игрока
+      description: |
+        Вызывается матч-сервисом после завершения игры.
+        Атомарно обновляет трофеи, осколки, wins/losses/streak.
+        Триггерит milestone-проверки (награды за пороги трофеев).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchResultRequest'
+            example:
+              player_id: 1
+              won: true
+      responses:
+        '200':
+          description: Профиль обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchResultResponse'
+
+  /internal/task-advance:
+    post:
+      tags: [Internal]
+      summary: Обновить прогресс задания
+      description: |
+        Вызывается матч-сервисом для обновления прогресса тасок.
+
+        event_type значения:
+        - `match_played` — сыграл матч
+        - `match_won` — победа
+        - `cards_captured` — количество захваченных карт
+        - `perfect_win` — победа без потери карт
+        - `win_streak_3` — 3 победы подряд
+        - `center_played` — карта в центр поля
+        - `corner_captured` — захват угловой клетки
+        - `lvl3_card_played` — сыграна карта Lvl 3+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskAdvanceRequest'
+            example:
+              player_id: 1
+              event_type: "cards_captured"
+              amount: 3
+      responses:
+        '200':
+          description: Прогресс обновлён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    UserIdPath:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^usr_[a-zA-Z0-9]+$'
+    CardIdPath:
+      name: card_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^crd_[a-zA-Z0-9_]+$'
+    DeckIdPath:
+      name: deck_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^dek_[a-zA-Z0-9]+$'
+    MatchIdPath:
+      name: match_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^mtc_[a-zA-Z0-9]+$'
+    StoreItemIdPath:
+      name: store_item_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^itm_[a-zA-Z0-9]+$'
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    ValidationError:
+      description: Ошибка валидации
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "validation_error"
+            message: "Request validation failed"
+            status: 400
+            trace_id: "tr_a1b2c3d4"
+            timestamp: "2026-03-13T10:10:00Z"
+    Unauthorized:
+      description: Неавторизован
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "unauthorized"
+            message: "Invalid or expired token"
+            status: 401
+            trace_id: "tr_ef123456"
+            timestamp: "2026-03-13T10:10:01Z"
+    Forbidden:
+      description: Доступ запрещён
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "not_found"
+            message: "Resource not found"
+            status: 404
+            trace_id: "tr_cc33dd44"
+            timestamp: "2026-03-13T10:10:03Z"
+
+  schemas:
+    # ── AUTH ──────────────────────────────────────────────────────────
+    JwtLoginRequest:
+      type: object
+      required: [jwt]
+      properties:
+        jwt:
+          type: string
+
+    JwtLoginResponse:
+      type: object
+      required: [valid, user, expires_at]
+      properties:
+        valid:
+          type: boolean
+        user:
+          $ref: '#/components/schemas/UserOut'
+        expires_at:
+          type: string
+          format: date-time
+
+    AuthTokensResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Время жизни токена в секундах
+        user:
+          $ref: '#/components/schemas/UserOut'
+
+    # ── AUDIT ─────────────────────────────────────────────────────────
+    AuditEventOut:
+      type: object
+      required: [id, user_id, event_type, payload, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        user_id:
+          type: string
+        player_id:
+          type: integer
+          nullable: true
+        event_type:
+          type: string
+          description: Тип события (match_finished, booster_opened, quest_claimed и т.д.)
+        entity_type:
+          type: string
+          nullable: true
+        entity_id:
+          type: string
+          nullable: true
+        payload:
+          type: object
+          additionalProperties: true
+          description: Произвольные данные события
+        created_at:
+          type: string
+          format: date-time
+    AuditListResponse:
+      type: object
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEventOut'
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+
+    # ── PRIZES / BANK OFFERS ───────────────────────────────────────────
+    BankOfferOut:
+      type: object
+      required: [id, name, title, offer_type, payload]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        title:
+          type: string
+        offer_type:
+          type: string
+          description: cashback | discount | subscription | promo_code | partner_gift
+        payload:
+          type: object
+          additionalProperties: true
+          description: deep_link, promo_code, category и т.д.
+    BankOfferCreate:
+      type: object
+      required: [name, title, offer_type]
+      properties:
+        name:
+          type: string
+        title:
+          type: string
+        offer_type:
+          type: string
+        payload:
+          type: object
+          default: {}
+    BankOfferUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        title:
+          type: string
+        offer_type:
+          type: string
+        payload:
+          type: object
+    PlayerBankPrizeOut:
+      type: object
+      required: [id, offer, reward_source, source_id, claimed_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        offer:
+          $ref: '#/components/schemas/BankOfferOut'
+        reward_source:
+          type: string
+          description: quest | season
+        source_id:
+          type: string
+        claimed_at:
+          type: string
+          format: date-time
+    PrizeListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlayerBankPrizeOut'
+        total:
+          type: integer
+
+    # ── USERS ─────────────────────────────────────────────────────────
+    UserOut:
+      type: object
+      required: [id, username, email, display_name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, "null"]
+        bio:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PlayerRatingOut:
+      type: object
+      required: [user_id, trophies, league, rank, games_played]
+      properties:
+        user_id:
+          type: string
+        trophies:
+          type: integer
+          minimum: 0
+          description: |
+            Трофеи — валюта прогресса.
+            Лиги: 0-99 Новичок, 100-499 Бронза, 500-1499 Серебро,
+            1500-2999 Золото, 3000-4999 Платина, 5000+ Легенда.
+        league:
+          type: string
+          enum: [Новичок, Бронза, Серебро, Золото, Платина, Легенда]
+        rank:
+          type: integer
+          minimum: 1
+          description: Позиция в глобальном лидерборде
+        games_played:
+          type: integer
+          minimum: 0
+
+    PlayerStatsOut:
+      type: object
+      required: [user_id, total_games, wins, losses, win_rate, current_streak, shards]
+      properties:
+        user_id:
+          type: string
+        total_games:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        win_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        current_streak:
+          type: integer
+        shards:
+          type: integer
+          minimum: 0
+          description: Единственная валюта игры. Начисляется за победы, задания, разборку карт.
+        season_xp:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Рейтинг в текущем сезоне (обнуляется при завершении)
+        season_reward_type:
+          type: [string, "null"]
+          description: Тип сезонной награды если назначена (top1/top3/.../rest)
+        tutorial_completed:
+          type: boolean
+          default: false
+          description: Прошёл ли игрок туториал
+
+    FavoriteCardOut:
+      type: object
+      description: Карта, чаще всего встречавшаяся в колоде игрока в матчах (по снимкам deck_card_ids)
+      required: [id, name, rarity, appearances]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        appearances:
+          type: integer
+          minimum: 0
+          description: Сколько раз карта встречалась в колоде в сыгранных матчах
+
+    UserStatisticsOut:
+      type: object
+      description: Расширенная статистика текущего пользователя (GET /users/me/statistics)
+      required:
+        - total_games
+        - wins
+        - losses
+        - win_rate
+        - current_streak
+        - best_streak
+        - trophies
+        - league
+        - rank
+        - shards
+        - season_xp
+        - boosters_opened
+        - cards_in_collection
+        - unique_cards
+      properties:
+        total_games:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        win_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        current_streak:
+          type: integer
+        best_streak:
+          type: integer
+          description: Лучшая серия побед подряд
+        trophies:
+          type: integer
+        league:
+          type: string
+        rank:
+          type: integer
+        shards:
+          type: integer
+          minimum: 0
+        season_xp:
+          type: integer
+          minimum: 0
+        boosters_opened:
+          type: integer
+          minimum: 0
+        cards_in_collection:
+          type: integer
+          minimum: 0
+        unique_cards:
+          type: integer
+          minimum: 0
+        favorite_card:
+          nullable: true
+          $ref: '#/components/schemas/FavoriteCardOut'
+
+    EngagementResponse:
+      type: object
+      required: [user_id, engagement_score, engagement_segment, updated_at]
+      properties:
+        user_id:
+          type: string
+        engagement_score:
+          type: number
+          description: Оценка вовлечённости (0–1 или аналогичная шкала)
+        engagement_segment:
+          type: string
+          description: Сегмент пользователя (например low/medium/high)
+        updated_at:
+          type: string
+          format: date-time
+
+    UserProfileResponse:
+      type: object
+      required: [user, rating, stats]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserOut'
+        rating:
+          $ref: '#/components/schemas/PlayerRatingOut'
+        stats:
+          $ref: '#/components/schemas/PlayerStatsOut'
+
+    # ── CARDS ─────────────────────────────────────────────────────────
+    CardRarity:
+      type: string
+      enum: [common, rare, epic, legendary]
+
+    CardOut:
+      type: object
+      required: [id, name, rarity, top, right, bottom, left, unlock_trophies]
+      properties:
+        id:
+          type: string
+          pattern: '^crd_[a-zA-Z0-9_]+$'
+        name:
+          type: string
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        top:
+          type: integer
+          minimum: 1
+          maximum: 10
+        right:
+          type: integer
+          minimum: 1
+          maximum: 10
+        bottom:
+          type: integer
+          minimum: 1
+          maximum: 10
+        left:
+          type: integer
+          minimum: 1
+          maximum: 10
+        description:
+          type: [string, "null"]
+        image_url:
+          type: [string, "null"]
+          format: uri
+        unlock_trophies:
+          type: integer
+          minimum: 0
+          description: Минимум трофеев для получения карты из кейса
+
+    PlayerCardOut:
+      type: object
+      description: Инстанс карты из коллекции игрока
+      required: [instance_id, card]
+      properties:
+        instance_id:
+          type: integer
+          description: Уникальный ID инстанса PlayerCard (нужен для disenchant)
+        card:
+          $ref: '#/components/schemas/CardOut'
+
+    CardListResponse:
+      type: object
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardOut'
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+
+    UserCardInventoryResponse:
+      type: object
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlayerCardOut'
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+
+    DisenchantResponse:
+      type: object
+      required: [card_id, rarity, shards_earned, shards_total]
+      properties:
+        card_id:
+          type: string
+          description: ID карты которая была разобрана
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        shards_earned:
+          type: integer
+          minimum: 0
+          description: Сколько осколков начислено (5/15/40/100 по редкости)
+        shards_total:
+          type: integer
+          minimum: 0
+          description: Итоговый баланс осколков после разборки
+
+    # ── DECKS ─────────────────────────────────────────────────────────
+    DeckOut:
+      type: object
+      required: [id, user_id, name, cards, is_active, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          pattern: '^dek_[a-zA-Z0-9]+$'
+        user_id:
+          type: string
+        name:
+          type: string
+        cards:
+          type: array
+          description: Ровно 5 карт
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/CardOut'
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    DeckListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeckOut'
+
+    CreateDeckRequest:
+      type: object
+      required: [name, card_ids]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        card_ids:
+          type: array
+          description: Ровно 5 card_id из коллекции игрока (дубли разрешены)
+          minItems: 5
+          maxItems: 5
+          items:
+            type: string
+            pattern: '^crd_[a-zA-Z0-9_]+$'
+
+    UpdateDeckRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        card_ids:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            type: string
+            pattern: '^crd_[a-zA-Z0-9_]+$'
+
+    SetActiveDeckRequest:
+      type: object
+      required: [deck_id]
+      additionalProperties: false
+      properties:
+        deck_id:
+          type: string
+          pattern: '^dek_[a-zA-Z0-9]+$'
+
+    # ── FRIENDS ───────────────────────────────────────────────────────
+    FriendOut:
+      type: object
+      required: [user_id, username, display_name, trophies, league, added_at]
+      properties:
+        user_id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        username:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, "null"]
+          format: uri
+        trophies:
+          type: integer
+          minimum: 0
+        league:
+          type: string
+          enum: [Новичок, Бронза, Серебро, Золото, Платина, Легенда]
+        added_at:
+          type: string
+          format: date-time
+
+    FriendListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FriendOut'
+        total:
+          type: integer
+          minimum: 0
+
+    AddFriendRequest:
+      type: object
+      required: [user_id]
+      additionalProperties: false
+      properties:
+        user_id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+          description: ID пользователя которого добавляем в друзья
+
+    InviteStatus:
+      type: string
+      enum: [pending, accepted, rejected, canceled, expired]
+
+    FriendlyBattleInviteOut:
+      type: object
+      required: [invite_id, from_user_id, to_user_id, status, created_at, expires_at]
+      properties:
+        invite_id:
+          type: string
+          pattern: '^inv_[a-zA-Z0-9]+$'
+        from_user_id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        to_user_id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        status:
+          $ref: '#/components/schemas/InviteStatus'
+        match_id:
+          type: [string, "null"]
+          pattern: '^mtc_[a-zA-Z0-9]+$'
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    CreateFriendlyBattleInviteRequest:
+      type: object
+      required: [friend_user_id, deck_id]
+      properties:
+        friend_user_id:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        deck_id:
+          type: string
+          pattern: '^dek_[a-zA-Z0-9]+$'
+
+    AcceptFriendlyBattleInviteRequest:
+      type: object
+      required: [deck_id]
+      properties:
+        deck_id:
+          type: string
+          pattern: '^dek_[a-zA-Z0-9]+$'
+
+    FriendlyBattleInviteListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FriendlyBattleInviteOut'
+        total:
+          type: integer
+          minimum: 0
+
+    # ── BOOSTERS ──────────────────────────────────────────────────────
+    BoosterOpenRequest:
+      type: object
+      required: [store_item_id]
+      additionalProperties: false
+      properties:
+        store_item_id:
+          type: string
+          enum: [itm_booster_basic, itm_booster_standard, itm_booster_premium]
+          description: |
+            - itm_booster_basic — 30 осколков
+            - itm_booster_standard — 80 осколков
+            - itm_booster_premium — 200 осколков
+
+    BoosterOpenResponse:
+      type: object
+      required: [card, instance_id, shards_remaining]
+      properties:
+        card:
+          $ref: '#/components/schemas/CardOut'
+        instance_id:
+          type: integer
+          description: ID нового инстанса PlayerCard в коллекции
+        shards_remaining:
+          type: integer
+          minimum: 0
+          description: Баланс осколков после покупки
+
+    # ── STORE ─────────────────────────────────────────────────────────
+    StoreItemType:
+      type: string
+      enum: [arena_skin, card_skin, capture_effect, profile_icon, title, booster]
+
+    StoreItemOut:
+      type: object
+      required: [id, type, title, price_shards, is_available]
+      properties:
+        id:
+          type: string
+        type:
+          $ref: '#/components/schemas/StoreItemType'
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        price_shards:
+          type: integer
+          minimum: 0
+          description: Цена в осколках (единственная валюта)
+        is_available:
+          type: boolean
+        quantity_limit_per_user:
+          type: [integer, "null"]
+        payload:
+          type: object
+          additionalProperties: true
+
+    StoreItemListResponse:
+      type: object
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreItemOut'
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+
+    WalletBalance:
+      type: object
+      required: [user_id, shards]
+      properties:
+        user_id:
+          type: string
+        shards:
+          type: integer
+          minimum: 0
+          description: Текущий баланс осколков
+
+    PurchaseRequest:
+      type: object
+      required: [store_item_id]
+      additionalProperties: false
+      properties:
+        store_item_id:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+          default: 1
+
+    StorePurchaseOut:
+      type: object
+      required: [id, user_id, store_item_id, quantity, total_price_shards, purchased_at]
+      properties:
+        id:
+          type: string
+        user_id:
+          type: string
+        store_item_id:
+          type: string
+        quantity:
+          type: integer
+        total_price_shards:
+          type: integer
+          description: Итого потрачено осколков
+        purchased_at:
+          type: string
+          format: date-time
+
+    PurchaseResponse:
+      type: object
+      required: [purchase, wallet]
+      properties:
+        purchase:
+          $ref: '#/components/schemas/StorePurchaseOut'
+        wallet:
+          $ref: '#/components/schemas/WalletBalance'
+
+    PurchaseHistoryResponse:
+      type: object
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorePurchaseOut'
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+
+    EquipRequest:
+      type: object
+      required: [item_id, slot]
+      additionalProperties: false
+      properties:
+        item_id:
+          type: string
+        slot:
+          type: string
+          enum: [arena_skin, card_skin, capture_effect, avatar, title]
+
+    # ── TASKS ─────────────────────────────────────────────────────────
+    TaskType:
+      type: string
+      enum: [daily, weekly, seasonal, bank]
+      description: |
+        - daily/weekly/seasonal — игровые задания, обновляются по таймеру
+        - bank — банковские задания, выполняются через POST /tasks/{id}/complete (mock MVP)
+
+    TaskOut:
+      type: object
+      required: [id, quest_id, type, title, status, progress_current, progress_target, reward]
+      properties:
+        id:
+          type: integer
+        quest_id:
+          type: integer
+        type:
+          $ref: '#/components/schemas/TaskType'
+          description: |
+            Тип задания. `bank` — задание на банковское действие, выполняется через
+            POST /tasks/{id}/complete. У bank-заданий `expires_at` всегда null.
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [active, completed, claimed, expired]
+        progress_current:
+          type: integer
+          minimum: 0
+        progress_target:
+          type: integer
+          minimum: 1
+        reward:
+          type: object
+          description: |
+            Награда за выполнение.
+            Возможные ключи: `shards` (количество), `booster` (itm_booster_*), `card` (card_id).
+          additionalProperties: true
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+
+    TaskListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskOut'
+
+    ClaimResponse:
+      type: object
+      required: [task_id, reward, shards]
+      properties:
+        task_id:
+          type: integer
+        reward:
+          type: object
+          additionalProperties: true
+          description: Награда задания (shards, card и т.д.)
+        shards:
+          type: integer
+          minimum: 0
+          description: Актуальный баланс осколков после начисления
+
+    # ── LEADERBOARD ───────────────────────────────────────────────────
+    LeaderboardEntry:
+      type: object
+      required: [rank, user_id, username, display_name, trophies, season_xp, league, wins]
+      properties:
+        rank:
+          type: integer
+        user_id:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        trophies:
+          type: integer
+        season_xp:
+          type: integer
+          minimum: 0
+          default: 0
+          description: XP в текущем сезоне (для сезонного лидерборда — по нему сортировка)
+        league:
+          type: string
+        wins:
+          type: integer
+
+    LeaderboardResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaderboardEntry'
+        total:
+          type: integer
+
+    # ── MATCH (teammate) ──────────────────────────────────────────────
+    MatchStatus:
+      type: string
+      enum: [waiting, in_progress, finished, canceled]
+
+    RuleSet:
+      type: string
+      enum: [BASIC, COMBO, REVERSE]
+
+    Match:
+      type: object
+      required: [id, status, mode, ruleset, player1, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          pattern: '^mtc_[a-zA-Z0-9]+$'
+        status:
+          $ref: '#/components/schemas/MatchStatus'
+        mode:
+          type: string
+          enum: [casual, ranked, private]
+        ruleset:
+          $ref: '#/components/schemas/RuleSet'
+        player1:
+          $ref: '#/components/schemas/PlayerState'
+        player2:
+          anyOf:
+            - $ref: '#/components/schemas/PlayerState'
+            - type: "null"
+        winner_user_id:
+          type: [string, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PlayerState:
+      type: object
+      required: [user_id, display_name, deck_id, hand_card_ids, captured_count, remaining_moves]
+      properties:
+        user_id:
+          type: string
+        display_name:
+          type: string
+        deck_id:
+          type: string
+        hand_card_ids:
+          type: array
+          minItems: 0
+          maxItems: 5
+          items:
+            type: string
+        captured_count:
+          type: integer
+          minimum: 0
+          maximum: 9
+        remaining_moves:
+          type: integer
+          minimum: 0
+          maximum: 5
+        is_turn:
+          type: boolean
+
+    Cell:
+      type: object
+      required: [x, y, occupied]
+      properties:
+        x:
+          type: integer
+          minimum: 0
+          maximum: 2
+        y:
+          type: integer
+          minimum: 0
+          maximum: 2
+        occupied:
+          type: boolean
+        owner_user_id:
+          type: [string, "null"]
+        card:
+          anyOf:
+            - $ref: '#/components/schemas/CardOut'
+            - type: "null"
+
+    Board:
+      type: object
+      required: [size, cells]
+      properties:
+        size:
+          type: integer
+          const: 3
+        cells:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: array
+            minItems: 3
+            maxItems: 3
+            items:
+              $ref: '#/components/schemas/Cell'
+
+    Move:
+      type: object
+      required: [match_id, player_id, card_id, position_x, position_y]
+      additionalProperties: false
+      properties:
+        match_id:
+          type: string
+        player_id:
+          type: string
+        card_id:
+          type: string
+        position_x:
+          type: integer
+          minimum: 0
+          maximum: 2
+        position_y:
+          type: integer
+          minimum: 0
+          maximum: 2
+
+    CapturedCell:
+      type: object
+      required: [x, y, from_player_id, to_player_id]
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+        from_player_id:
+          type: string
+        to_player_id:
+          type: string
+
+    GameState:
+      type: object
+      required: [match_id, status, board, current_turn_user_id, turn_number, players, score, is_finished]
+      properties:
+        match_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/MatchStatus'
+        board:
+          $ref: '#/components/schemas/Board'
+        current_turn_user_id:
+          type: [string, "null"]
+        turn_number:
+          type: integer
+          minimum: 0
+          maximum: 9
+        players:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/PlayerState'
+        score:
+          type: object
+          required: [player1, player2]
+          properties:
+            player1:
+              type: integer
+            player2:
+              type: integer
+        is_finished:
+          type: boolean
+        winner_user_id:
+          type: [string, "null"]
+        finish_reason:
+          type: [string, "null"]
+          enum: [board_full, surrender, timeout, canceled, null]
+        last_move:
+          anyOf:
+            - $ref: '#/components/schemas/Move'
+            - type: "null"
+
+    MatchStateResponse:
+      type: object
+      required: [match, game_state]
+      properties:
+        match:
+          $ref: '#/components/schemas/Match'
+        game_state:
+          $ref: '#/components/schemas/GameState'
+
+    ActiveMatchLookupResponse:
+      type: object
+      properties:
+        match_id:
+          type: string
+          pattern: '^mtc_[a-zA-Z0-9]+$'
+        status:
+          $ref: '#/components/schemas/MatchStatus'
+
+    MoveResultResponse:
+      type: object
+      required: [move, captured_cells, game_state]
+      properties:
+        move:
+          $ref: '#/components/schemas/Move'
+        captured_cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/CapturedCell'
+        game_state:
+          $ref: '#/components/schemas/GameState'
+
+    ScoreResponse:
+      type: object
+      required: [match_id, score, leader_user_id]
+      properties:
+        match_id:
+          type: string
+        score:
+          type: object
+          properties:
+            by_user:
+              type: object
+              additionalProperties:
+                type: integer
+        leader_user_id:
+          type: [string, "null"]
+
+    CancelMatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          enum: [user_cancel, surrender, admin_cancel]
+          default: user_cancel
+
+    FinishMatchRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          enum: [surrender, timeout, admin_cancel]
+
+    MatchHistoryItem:
+      type: object
+      required: [match_id, opponent_user_id, opponent_display_name, won, mode, trophies_before, trophies_after, trophies_delta, shards_before, shards_after, shards_earned, created_at]
+      properties:
+        match_id:
+          type: string
+        opponent_user_id:
+          type: string
+        opponent_display_name:
+          type: string
+        won:
+          type: boolean
+        mode:
+          type: string
+          description: "ranked | casual | private"
+        finish_reason:
+          type: [string, "null"]
+        trophies_before:
+          type: integer
+        trophies_after:
+          type: integer
+        trophies_delta:
+          type: integer
+        shards_before:
+          type: integer
+        shards_after:
+          type: integer
+        shards_earned:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    MatchHistoryResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchHistoryItem'
+        total:
+          type: integer
+          description: Общее количество матчей пользователя
+
+    MatchmakingSearchRequest:
+      type: object
+      required: [mode, deck_id]
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum: [casual, ranked]
+        ruleset:
+          $ref: '#/components/schemas/RuleSet'
+        deck_id:
+          type: string
+          pattern: '^dek_[a-zA-Z0-9]+$'
+
+    MatchmakingSearchStatus:
+      type: string
+      enum: [searching, matched, canceled, timeout]
+
+    MatchmakingSearchAcceptedResponse:
+      type: object
+      required: [ticket_id, status, started_at, poll_after_ms]
+      properties:
+        ticket_id:
+          type: string
+          pattern: '^mm_[a-zA-Z0-9]+$'
+        status:
+          $ref: '#/components/schemas/MatchmakingSearchStatus'
+        started_at:
+          type: string
+          format: date-time
+        poll_after_ms:
+          type: integer
+
+    MatchmakingSearchStatusResponse:
+      type: object
+      required: [ticket_id, status, started_at, elapsed_seconds]
+      properties:
+        ticket_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/MatchmakingSearchStatus'
+        started_at:
+          type: string
+          format: date-time
+        elapsed_seconds:
+          type: integer
+        estimated_wait_seconds:
+          type: [integer, "null"]
+        match_id:
+          type: [string, "null"]
+        match:
+          anyOf:
+            - $ref: '#/components/schemas/Match'
+            - type: "null"
+
+    # ── INTERNAL ──────────────────────────────────────────────────────
+    MatchResultRequest:
+      type: object
+      required: [player_id, won]
+      additionalProperties: false
+      properties:
+        player_id:
+          type: integer
+          description: ID записи Player (не user_id)
+        won:
+          type: boolean
+
+    NewlyUnlockedCard:
+      type: object
+      required: [card_id, name, unlock_trophies]
+      properties:
+        card_id:
+          type: string
+        name:
+          type: string
+        unlock_trophies:
+          type: integer
+
+    MatchPlayerResult:
+      type: object
+      description: Итог матча для одного игрока (значение в словаре result_by_user события game.finished)
+      required:
+        - user_id
+        - won
+        - trophies_before
+        - trophies_after
+        - trophies_delta
+        - league_before
+        - league_after
+        - league_changed
+        - shards_earned
+        - shards_total
+        - milestone_shards
+        - newly_unlocked_cards
+      properties:
+        user_id:
+          type: string
+        won:
+          type: boolean
+        trophies_before:
+          type: integer
+        trophies_after:
+          type: integer
+        trophies_delta:
+          type: integer
+          description: Разница трофеев (отрицательное при поражении)
+        league_before:
+          type: string
+          description: Лига до матча
+        league_after:
+          type: string
+          description: Лига после матча
+        league_changed:
+          type: boolean
+          description: true если лига изменилась
+        shards_earned:
+          type: integer
+          description: Всего осколков получено за этот матч (базовые + milestone)
+        shards_total:
+          type: integer
+          description: Текущий баланс осколков после матча
+        milestone_shards:
+          type: integer
+          description: Осколки за переход порога трофеев (0 если пороги не пройдены)
+        newly_unlocked_cards:
+          type: array
+          description: Карты, ставшие доступными в этом матче (unlock_trophies попал в диапазон тrofеев)
+          items:
+            $ref: '#/components/schemas/NewlyUnlockedCard'
+
+    MatchResultResponse:
+      type: object
+      required: [trophies, shards, league]
+      properties:
+        trophies:
+          type: integer
+        shards:
+          type: integer
+          description: Актуальный баланс осколков после матча
+        league:
+          type: string
+
+    TaskAdvanceRequest:
+      type: object
+      required: [player_id, event_type]
+      additionalProperties: false
+      properties:
+        player_id:
+          type: integer
+        event_type:
+          type: string
+          enum:
+            - match_played
+            - match_won
+            - cards_captured
+            - perfect_win
+            - win_streak_3
+            - center_played
+            - corner_captured
+            - card_disenchanted
+            - booster_opened
+            - login
+        amount:
+          type: integer
+          minimum: 1
+          default: 1
+
+    # ── SEASON ───────────────────────────────────────────────────────
+    SeasonPublicOut:
+      type: object
+      required: [id, name, status, starts_at, ends_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+          example: active
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+
+    SeasonHistoryOut:
+      type: object
+      required: [id, name, starts_at, ends_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+        total_matches_played:
+          type: integer
+          default: 0
+        active_players:
+          type: integer
+          default: 0
+        top_player_xp:
+          type: integer
+          default: 0
+        rewards_distributed:
+          type: integer
+          default: 0
+
+    SeasonRewardResponse:
+      type: object
+      required: [tier, reward, shards_awarded, shards_total]
+      properties:
+        tier:
+          type: string
+          description: Тир награды (top1, top3, top5, top10, top25, top50, top100, top250, top500, rest)
+        reward:
+          type: object
+          description: Полный объект награды из season_reward_data (title, type, shards, card при наличии)
+          additionalProperties: true
+        shards_awarded:
+          type: integer
+          minimum: 0
+          description: Количество начисленных шардов
+        shards_total:
+          type: integer
+          minimum: 0
+          description: Баланс осколков после начисления
+
+    # ── ADMIN ────────────────────────────────────────────────────────
+    AdminCardCreate:
+      type: object
+      required: [id, name, rarity, top, right, bottom, left]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^crd_[a-zA-Z0-9_]+$'
+        name:
+          type: string
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        top:
+          type: integer
+          minimum: 1
+          maximum: 10
+        right:
+          type: integer
+          minimum: 1
+          maximum: 10
+        bottom:
+          type: integer
+          minimum: 1
+          maximum: 10
+        left:
+          type: integer
+          minimum: 1
+          maximum: 10
+        description:
+          type: [string, "null"]
+        image_url:
+          type: [string, "null"]
+        unlock_trophies:
+          type: integer
+          minimum: 0
+          default: 0
+
+    AdminCardUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        top:
+          type: integer
+          minimum: 1
+          maximum: 10
+        right:
+          type: integer
+          minimum: 1
+          maximum: 10
+        bottom:
+          type: integer
+          minimum: 1
+          maximum: 10
+        left:
+          type: integer
+          minimum: 1
+          maximum: 10
+        description:
+          type: [string, "null"]
+        image_url:
+          type: [string, "null"]
+        unlock_trophies:
+          type: integer
+          minimum: 0
+
+    AdminCardOut:
+      type: object
+      required: [id, name, rarity, top, right, bottom, left, unlock_trophies]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        rarity:
+          $ref: '#/components/schemas/CardRarity'
+        top:
+          type: integer
+        right:
+          type: integer
+        bottom:
+          type: integer
+        left:
+          type: integer
+        description:
+          type: [string, "null"]
+        image_url:
+          type: [string, "null"]
+        unlock_trophies:
+          type: integer
+
+    AdminStoreItemCreate:
+      type: object
+      required: [id, type, title]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        price_shards:
+          type: integer
+          minimum: 0
+          default: 0
+        is_available:
+          type: boolean
+          default: true
+        payload:
+          type: object
+          additionalProperties: true
+          default: {}
+
+    AdminStoreItemUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        price_shards:
+          type: integer
+          minimum: 0
+        is_available:
+          type: boolean
+        payload:
+          type: object
+          additionalProperties: true
+
+    AdminStoreItemOut:
+      type: object
+      required: [id, type, title, price_shards, is_available, payload]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        price_shards:
+          type: integer
+        is_available:
+          type: boolean
+        payload:
+          type: object
+          additionalProperties: true
+
+    AdminRewardCreate:
+      type: object
+      required: [name, title]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          description: Метка для админки
+        title:
+          type: string
+          maxLength: 120
+          description: Текст для игрока
+        type:
+          type: string
+          enum: [bank, game]
+          default: game
+        shards:
+          type: integer
+          minimum: 0
+          maximum: 999999
+          default: 0
+        card:
+          type: [string, "null"]
+          maxLength: 64
+          description: null, random, random_legendary или id карты
+
+    AdminRewardUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        title:
+          type: string
+          maxLength: 120
+        type:
+          type: string
+          enum: [bank, game]
+        shards:
+          type: integer
+          minimum: 0
+          maximum: 999999
+        card:
+          type: [string, "null"]
+          maxLength: 64
+
+    AdminRewardOut:
+      type: object
+      required: [id, name, title, type, shards]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        title:
+          type: string
+        type:
+          type: string
+        shards:
+          type: integer
+        card:
+          type: [string, "null"]
+
+    AdminSeasonCreate:
+      type: object
+      required: [name, starts_at, ends_at]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        tier_reward_ids:
+          type: [object, "null"]
+          description: Привязка тиров к id наград из БД. Ключи top1, top3, top5, top10, top25, top50, top100, top250, top500, rest
+          additionalProperties:
+            type: integer
+
+    AdminSeasonOut:
+      type: object
+      required: [id, name, status, starts_at, ends_at, created_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+        tier_reward_ids:
+          type: [object, "null"]
+          additionalProperties:
+            type: integer
+        total_matches_played:
+          type: integer
+          default: 0
+        total_players:
+          type: integer
+          default: 0
+        new_players:
+          type: integer
+          default: 0
+        active_players:
+          type: integer
+          default: 0
+        inactive_players:
+          type: integer
+          default: 0
+        total_xp_earned:
+          type: integer
+          default: 0
+        top_player_xp:
+          type: integer
+          default: 0
+        average_xp:
+          type: integer
+          default: 0
+        rewards_distributed:
+          type: integer
+          default: 0
+
+    # ── BOOSTERS ADMIN ────────────────────────────────────────────────
+    BoosterWeightsOut:
+      type: object
+      required: [booster_id, title, price_shards, rarity_pool]
+      properties:
+        booster_id:
+          type: string
+        title:
+          type: string
+        price_shards:
+          type: integer
+        rarity_pool:
+          type: object
+          description: "Ключ — редкость (common/rare/epic/legendary), значение — вероятность (0–1)"
+          additionalProperties:
+            type: number
+
+    BoosterWeightsUpdate:
+      type: object
+      required: [rarity_pool]
+      properties:
+        rarity_pool:
+          type: object
+          description: "Новые шансы выпадения. Сумма должна быть ~1.0"
+          additionalProperties:
+            type: number
+
+    # ── COMMON ────────────────────────────────────────────────────────
+    ErrorResponse:
+      type: object
+      required: [error, message, status]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        status:
+          type: integer
+        trace_id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

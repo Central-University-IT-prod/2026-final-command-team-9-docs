@@ -1,0 +1,10 @@
+*.idea
+*.env
+*.venv
+*venv
+*.pyc
+*__pycache__
+*migrations
+*cache
+*.vscode
+*.DS_Store
